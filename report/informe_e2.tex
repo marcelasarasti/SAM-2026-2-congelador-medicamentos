@@ -1,0 +1,164 @@
+% Flujo: report/plantilla_e2.tex (con marcadores) -> scripts/build_report.py -> report/informe_e2.tex
+% Los cambios de texto se hacen en la plantilla; las cifras salen de results/*.json.
+\documentclass[10pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[spanish]{babel}
+\usepackage[margin=2.0cm,top=1.8cm,bottom=1.8cm]{geometry}
+\usepackage{graphicx,booktabs,amsmath,amssymb,caption,microtype,titlesec,xcolor,hyperref,array,float}
+\hypersetup{colorlinks=true,urlcolor=blue!60!black,linkcolor=black}
+\graphicspath{{./}{../results/figs/}}
+\captionsetup{font=small,labelfont=bf,skip=5pt}
+\setlength{\parskip}{5pt}\setlength{\parindent}{0pt}\linespread{1.04}
+\titleformat{\section}{\large\bfseries\color{blue!40!black}}{\thesection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{12pt}{4pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{document}\sloppy
+
+\begin{center}
+{\LARGE\bfseries Gemelo digital del congelador de medicamentos\\ e incertidumbre de la cadena de medición}\\[5pt]
+{\large Examen 2 · Sistemas Avanzados de Medición 2026-2 · UTP}\\[5pt]
+\textbf{Julian García \ · \ Marcela Sarasti }\\[2pt]
+\small Repositorio (rama \texttt{examen-2}): [URL] \quad Commit: [HASH] \quad Video (YouTube, no listado): [URL]
+\end{center}
+\vspace{-4pt}\hrule
+\suppressfloats[t]
+
+\section{Alcance}
+El objetivo es saber si una lectura de temperatura del aire cumple la meta metrológica del caso (intervalo del 95\,\% de ancho total máximo 2\,°C en operación estable) y qué mejora conviene adoptar. El trabajo siguió el ciclo construir, comprobar, corregir y explicar: cada etapa tiene su prueba automática (9 pruebas \texttt{pytest}) y las cifras salen de scripts reproducibles con semillas fijas. Las semillas 101--105 (80 realizaciones cada una) se usaron para desarrollo, es decir, para fijar los parámetros de los canales, y las 201--205 (160 cada una, 800 en total) para todas las métricas finales.
+
+\textbf{Uso de IA.} Se empleó Claude (Anthropic) para escribir el código base y borradores del texto. Los resultados se verificaron con las pruebas, con una integración RK4 independiente y con la comparación entre propagación analítica y Monte Carlo.
+
+\section{El gemelo digital}
+Se implementaron los tres balances de energía de la separata, sin sensores ni ruido, con estado $x=[T_a,T_p,T_w]^T$ y entradas $u=[q_c,T_e]^T$ (J/K para las capacidades, W/K para las conductancias, W para $q_c$). El sistema se escribió como $\dot x=A(d)x+B(d)u$ y se discretizó por modo de puerta con una única exponencial de la matriz aumentada, $e^{[A\;B;\,0\;0]\Delta t}$, que entrega $F=e^{A\Delta t}$ y $B_\Delta=\int_0^{\Delta t}e^{A\tau}B\,d\tau$ sin invertir $A$. El termostato ideal enciende 250\,W si $T_a\ge-24$\,°C, apaga si $T_a\le-26$\,°C y conserva el estado entre umbrales; arranca apagado. El código está vectorizado sobre las realizaciones: 160 trayectorias de 12\,h a 1\,s se simulan en cerca de un segundo.
+
+La Tabla~\ref{tab:fis} resume las comprobaciones. Con todas las temperaturas iguales al ambiente y $q_c=0$ las derivadas son nulas. Al apagar la extracción el sistema se calienta y el producto responde con retardo: el aire sube 1\,K en 2{,}7\,min y el producto tarda 81\,min; con más extracción el enfriamiento es mayor.
+
+\textbf{Paso de 1\,s frente a 0,5\,s.} En lazo abierto la discretización exacta y RK4 coinciden con la referencia a 0,5\,s hasta el ruido numérico, mientras que Euler arrastra un error de milésimas de grado que se reduce a la mitad al reducir el paso (primer orden), por lo que se descartó. En lazo cerrado no se puede comparar punto a punto, porque el instante en que el termostato conmuta depende del paso y desfasa la oscilación; por eso se compararon estadísticas (ciclo de trabajo, rango de $T_a$, número de conmutaciones) y la trayectoria de $T_p$, que difiere menos de una centésima de grado. Se adoptó 1\,s.
+
+La primera versión comprobada (12\,h, termostato, sin aperturas) se guardó en \texttt{results/v1\_gemelo\_comprobado.npz} antes de añadir la puerta: el aire oscila entre $-$26{,}02 y $-$24{,}00\,°C con un ciclo de trabajo de 17{,}6\,\% y el producto termina en $-$24{,}95\,°C, es decir, casi no se mueve, como cabe esperar de una constante de tiempo cercana a 33\,h.
+
+\begin{table}[htbp]\centering\small
+\caption{Pruebas físicas y de convergencia del gemelo nominal.}\label{tab:fis}
+\begin{tabular}{p{5.4cm}p{9.2cm}}\toprule
+Prueba & Resultado\\\midrule
+Equilibrio ($x=T_e$, $q_c=0$) & desviación máxima en 2\,h: 0\,°C\\
+4\,h sin extracción & $T_a$ sube 10{,}9\,K y $T_p$ 4{,}0\,K (retardo)\\
+Paso, lazo abierto vs.\ 0,5\,s & exacta 1\,s $8\times10^{-11}$\,°C, RK4 1\,s $8\times10^{-11}$\,°C, Euler 1\,s 5{,}7\,m°C, Euler 0,5\,s 2{,}9\,m°C\\
+Paso, lazo cerrado, 1 vs.\ 0,5\,s & ciclo de trabajo 17{,}57\,\% vs.\ 17{,}33\,\%, mismas 256 conmutaciones; $|\Delta T_p|_{\max}=0{,}0056$\,°C\\
+Apertura manual de 60\,s (hora 2) & $T_a$ +3{,}21\,K, recupera en 6\,min; $T_p$ +0{,}017\,°C\\
+Aperturas aleatorias & 5{,}91 por 12\,h (esperado 6), duración media 55{,}0\,s\\\bottomrule
+\end{tabular}\end{table}
+
+\textbf{Puerta.} Una apertura manual de 60\,s eleva $T_a$ en 3{,}21\,K (Fig.~\ref{fig:g}c), pero el efecto sobre el producto es de apenas 0{,}017\,°C: la inercia térmica de $T_p$ amortigua casi por completo un evento breve. Las aperturas aleatorias se generaron como eventos con duración, con espera exponencial de 0,5\,h$^{-1}$ que reinicia al cerrar, y su estadística coincide con la especificada.
+
+\begin{figure}[htbp]\centering\includegraphics[width=\linewidth]{fig1_gemelo.pdf}
+\caption{Gemelo nominal. (a) Lazo abierto, con y sin extracción. (b) Termostato durante 12\,h. (c) Apertura manual en la hora 2.}\label{fig:g}\end{figure}
+
+\section{Cadena de medición y calibración}
+La medición se construyó por etapas, y cada una se comprobó antes de agregar la siguiente. Con RTD y NTC ideales, temperatura conocida y sin ADC, la inversión recupera la temperatura con error de $10^{-14}$\,°C. Al incorporar el divisor (la referencia de tensión compartida por divisor y ADC se cancela y no se cuenta dos veces) y el ADC de 16 bits con reconstrucción de $V$ a partir del código, el error de cuantización máximo es de 0{,}0079\,°C para la RTD y 0{,}0010\,°C para la NTC.
+
+La \textbf{resolución} a $-25$\,°C es de 0{,}0144\,°C por cuenta en la RTD (1{,}57\,V) y de 0{,}0010\,°C por cuenta en la NTC (1{,}95\,V). No hay \textbf{saturación} entre $-80$ y $+80$\,°C; solo un sensor abierto produce el código 65\,535 (la reconstrucción devuelve un valor no válido) y uno en cortocircuito el código 0.
+
+Con tolerancias y sesgo sorteados una vez por trayectoria y ruido por muestra aplicado antes de la conversión, la desviación del error a $-25$\,°C \emph{sin calibrar} pasa, para la RTD, de 0{,}15\,°C (solo tolerancias) a 0{,}23 (con sesgo) y a 0{,}28\,°C (con ruido); para la NTC, de 0{,}12 a 0{,}21 y a 0{,}40\,°C, y para la pared (sesgo y ruido) es 0{,}26\,°C.
+
+La calibración se hizo para cada realización en baños virtuales a $-40,-30,-20,-10$\,°C, con 60 muestras por baño y una referencia con error común por baño de $\sigma=0{,}05$\,°C: regresión de $R$ contra $T$ para la RTD, de $\ln R$ contra $1/T-1/298{,}15$ para la NTC y desplazamiento para la pared. La validación, con baños distintos que no se usaron para ajustar ($-35,-25,-15$\,°C), da desviaciones de 0{,}154\,°C (RTD), 0{,}350\,°C (NTC) y 0{,}203\,°C (pared), y anchos del 95\,\% de 0{,}60, 1{,}37 y 0{,}80\,°C. Sin calibrar, los anchos de RTD y NTC eran 1{,}08 y 1{,}61\,°C: la calibración absorbe los sesgos y los errores de parámetros y deja esencialmente el ruido por muestra, de modo que pasar de 10 a 360 muestras por baño no cambia la desviación en más de 0,006\,°C.
+
+\begin{figure}[htbp]\centering\includegraphics[width=\linewidth]{fig2_medicion.pdf}
+\caption{(a) Ancho del intervalo del 95\,\% en validación. (b) Varianza propagada por fuente a $-25$\,°C, con las desviaciones analítica ($J$) y Monte Carlo (MC). (c) Error de $T_a$ en operación estable (prueba); banda verde: $\pm1$\,°C.}\label{fig:m}\end{figure}
+
+\section{Propagación de incertidumbre}
+La Tabla~\ref{tab:fuentes} resume las fuentes y su momento de sorteo.
+
+\begin{table}[htbp]\centering\small
+\caption{Fuentes de incertidumbre.}\label{tab:fuentes}
+\begin{tabular}{p{5.6cm}p{4.3cm}p{4.2cm}}\toprule
+Fuente & Distribución & Momento del sorteo\\\midrule
+$C$ y $G$ del modelo; $T_e\in[23,27]$ & uniforme $\pm10\,\%$ & por trayectoria\\
+$R_0$, $R_{25}$; $\alpha$, $\beta$ & uniforme $\pm0{,}1\,\%$; $\pm0{,}5\,\%$ & por trayectoria (sesgo fijo)\\
+Sesgo por canal & uniforme $\pm0{,}3$\,°C & por trayectoria (sesgo fijo)\\
+Ruido (RTD, NTC, pared) & normal, $0{,}15;\,0{,}35;\,0{,}20$\,°C & cada muestra, antes de convertir\\
+Referencia de calibración & normal, $0{,}05$\,°C & cada baño, común a los canales\\
+Cuantización ADC & $\pm\tfrac12$ cuenta & cada muestra\\
+Referencia de tensión & se cancela (compartida) & no se cuenta\\
+Aperturas & espera exp.\ 0,5\,h$^{-1}$, 20--90\,s & eventos por trayectoria\\\bottomrule
+\end{tabular}\end{table}
+
+Para la cadena sin calibrar a $T=-25$\,°C se tomó $\theta=[R_0,\alpha,b,v,e_{ADC}]$ (y $[R_{25},\beta,b,v,e_{ADC}]$ para la NTC), con $\Sigma_\theta$ diagonal (uniforme $\pm a$ da $a^2/3$; la cuantización aporta $1/12$ cuenta$^2$) y $J=\partial f/\partial\theta$ por diferencias centrales. El resultado se contrastó con $4\cdot10^{5}$ simulaciones de la cadena completa, con el redondeo real del ADC (Tabla~\ref{tab:prop}): las diferencias son menores a 0,1\,\%. El desglose (Fig.~\ref{fig:m}b) muestra que en la RTD pesan el sesgo, $R_0$ y el ruido, mientras que en la NTC domina el ruido de 0,35\,°C y la cuantización es despreciable.
+
+\begin{table}[htbp]\centering\small
+\caption{Propagación local frente a Monte Carlo, $T=-25$ °C, cadena sin calibrar.}\label{tab:prop}
+\begin{tabular}{lrrrrr}\toprule
+Canal & $\sigma_{an}$ (°C) & $\sigma_{MC}$ (°C) & Dif. (\%) & Ancho$_{an}$ & Ancho$_{MC}$\\\midrule
+RTD & 0{,}276 & 0{,}276 & $-$0{,}01 & 1{,}08 & 1{,}06 \\
+NTC & 0{,}409 & 0{,}408 & 0{,}09 & 1{,}60 & 1{,}60 \\
+Pared & 0{,}265 & 0{,}265 & $-$0{,}05 & 1{,}04 & 1{,}02 \\
+\bottomrule
+\end{tabular}\end{table}
+
+\textbf{Régimen de validez.} La aproximación local es razonable cuando la cadena es suave y las incertidumbres son pequeñas respecto de la escala en que cambia la no linealidad; aquí las tolerancias son de 0,1 a 0,5\,\% y el sesgo de 0,3\,°C sobre un rango de decenas de grados. Para comprobarlo se multiplicaron por 40 las tolerancias sistemáticas ($\alpha$ pasa a $\pm20\,\%$ y el sesgo a $\pm12$\,°C): la desviación analítica de la RTD sigue a 0{,}6\,\% de la de Monte Carlo y la de la NTC a 0{,}04\,\%.
+
+El límite real es otro: la Jacobiana depende de la temperatura de operación. Si se mantiene la calculada a $-25$\,°C y se evalúa la cadena a $-40$\,°C, la desviación queda 3{,}7\,\% por debajo del valor de Monte Carlo en la RTD y 2{,}1\,\% en la NTC; recalculada localmente, vuelve a coincidir. La aproximación es entonces válida en la condición estable, donde $T_a$ oscila $\pm1$\,°C alrededor de $-25$\,°C, y debe reevaluarse si el punto de operación cambia en decenas de grados.
+
+\section{Experimentos y validación}
+Se compararon con las \emph{mismas} realizaciones aleatorias: (A) sello nominal con la RTD calibrada, (B) fuga duplicada ($G_s=0{,}30$\,W/K) y (C) A con una mejora de medición. Para la mejora se probaron dos opciones sobre las dos sondas de aire, que sí miden la misma magnitud (la pared nunca se promedia con ellas): una fusión de RTD y NTC ponderada por el inverso de la varianza residual calibrada en desarrollo (84\,\% para la RTD), y la misma fusión seguida de una media móvil de 1\,min.
+
+Cada diseño se simuló sin falla y con una falla de refrigeración de 2\,h desde la hora 4, y se definieron tres condiciones: \emph{estable} (puerta cerrada al menos 10\,min), \emph{perturbación} (puerta abierta o en los 10\,min siguientes) y \emph{falla} (horas 4 a 6). El intervalo de cada canal es $\hat T\pm1{,}96\,\sigma_{ch}$, con $\sigma_{ch}$ estimada solo con las semillas de desarrollo; el ancho empírico es $U_{97{,}5\%}-L_{2{,}5\%}$ de los errores de prueba y la cobertura es la fracción de errores dentro del intervalo.
+
+\begin{table}[htbp]\centering\small\setlength{\tabcolsep}{4pt}
+\caption{Validación por canal y condición (semillas de prueba, 800 realizaciones; °C). $\sigma_{ch}$ viene de desarrollo. Sesgo y ancho empírico del 95\,\% solo en condición estable; Cob.: cobertura del intervalo nominal.}\label{tab:can}
+\begin{tabular}{lrrrrrrrrr}\toprule
+ & & \multicolumn{4}{c}{Estable} & \multicolumn{2}{c}{Perturbación} & \multicolumn{2}{c}{Falla 4--6 h}\\\cmidrule(lr){3-6}\cmidrule(lr){7-8}\cmidrule(lr){9-10}
+Canal & $\sigma_{ch}$ & Sesgo & RMSE & Ancho & Cob. & RMSE & Cob. & RMSE & Cob.\\\midrule
+RTD & 0{,}153 & $-$0{,}001 & 0{,}153 & 0{,}60 & 0{,}95 & 0{,}153 & 0{,}95 & 0{,}153 & 0{,}95 \\
+NTC & 0{,}352 & 0{,}003 & 0{,}351 & 1{,}38 & 0{,}95 & 0{,}351 & 0{,}95 & 0{,}352 & 0{,}95 \\
+Fusión RTD+NTC & 0{,}141 & 0{,}000 & 0{,}141 & 0{,}55 & 0{,}95 & 0{,}141 & 0{,}95 & 0{,}142 & 0{,}95 \\
+Fusión + media 1 min & 0{,}337 & 0{,}000 & 0{,}338 & 1{,}16 & 0{,}90 & 0{,}588 & 0{,}71 & 0{,}164 & 0{,}99 \\
+Pared & 0{,}202 & 0{,}000 & 0{,}202 & 0{,}79 & 0{,}95 & 0{,}202 & 0{,}95 & 0{,}202 & 0{,}95 \\
+\bottomrule
+\end{tabular}\end{table}
+
+Los cuatro canales sin promediar en el tiempo cumplen la meta con holgura (Tabla~\ref{tab:can}): la RTD tiene un ancho empírico de 0{,}60\,°C, la fusión de 0,55\,°C y la pared de 0,79\,°C, y la NTC, la más ruidosa, de 1,38\,°C. Sesgo, RMSE y cobertura son prácticamente idénticos en estable, perturbación y falla, lo que es coherente con la física de la cadena: el sensor de aire mide $T_a$ en cada instante, así que su error no depende de que la puerta esté abierta ni de que el compresor funcione, y las coberturas de 0,95 en prueba confirman que $\sigma_{ch}$ estimada en desarrollo generaliza. La NTC tiene un 0{,}4\,\% de lecturas fuera de $\pm1$\,°C, un incumplimiento puntual aunque su intervalo nominal de 95\,\% sea de ancho 1,38\,°C.
+
+La fusión reduce la desviación de la RTD (0{,}153\,°C) en solo un 8\,\% (hasta 0{,}141\,°C), porque la NTC aporta poca información adicional. La media móvil de 1\,min, en cambio, empeora el resultado: la extracción de 250\,W hace que $T_a$ cambie del orden de 0,04\,K/s, de modo que promediar un minuto introduce un retardo de decenas de segundos. La desviación en estable sube a 0{,}34\,°C, la cobertura cae a 0{,}90 en estable y a 0{,}71 en perturbación, y el ancho empírico en perturbación es de 2{,}44\,°C, por encima de la meta.
+
+Ni en la operación normal ni con la falla el producto sale de $[-50,-15]$\,°C en ninguna de las 800 trayectorias de ningún diseño: la probabilidad de excursión estimada es 0 y el tiempo fuera es 0, con una cota superior del 95\,\% de 0{,}37\,\% con $M=800$ (regla $1-0{,}05^{1/M}$). Por eso las comparaciones se hicieron con un \emph{umbral de alerta ilustrativo} de $-23$\,°C para $T_p$ y una recuperación definida como volver a $T_p\le-24$\,°C tras terminar la falla; ambos son criterios del grupo, no normativos.
+
+\begin{table}[htbp]\centering\small
+\caption{Sello nominal (A) frente a fuga doble (B), mismas realizaciones, semillas de prueba.}\label{tab:fis2}
+\begin{tabular}{p{6.2cm}cccc}\toprule
+ & A normal & B normal & A falla & B falla\\\midrule
+$T_{p,\max}$ mediana (°C) & $-$24{,}91 & $-$24{,}92 & $-$23{,}13 & $-$22{,}88 \\
+$T_{p,\max}$ IC 95\,\% (°C) & $-$24{,}94; $-$24{,}85 & $-$24{,}95; $-$24{,}86 & $-$23{,}46; $-$22{,}64 & $-$23{,}21; $-$22{,}38 \\
+Probabilidad y tiempo fuera de $[-50,-15]$ & 0 / 0 & 0 / 0 & 0 / 0 & 0 / 0 \\
+$P(T_{p,\max}>-23\,°C)$ (\%) & 0{,}0 & 0{,}0 & 29{,}0 & 72{,}2 \\
+Tiempo medio sobre $-23$ °C (min) & 0 & 0 & 9{,}9 & 36{,}1 \\
+Recuperación a $\le-24$ °C, mediana (h) & -- & -- & 4{,}33 & 4{,}60 \\
+Sin recuperar a las 12 h (de 800) & -- & -- & 1 & 6 \\
+Ciclo de trabajo (\%) & 19{,}1 & 22{,}1 & 18{,}3 & 21{,}2 \\
+Energía térmica extraída (kWh$_t$/12 h) & 0{,}572 & 0{,}662 & 0{,}551 & 0{,}636 \\
+$T_a$ fuera de la banda del termostato (min) & 17{,}5 & 17{,}9 & 136 & 138 \\\bottomrule
+\end{tabular}\end{table}
+
+Duplicar la fuga no cambia casi nada en operación normal ($T_p$ queda controlado por el termostato, diferencia de $-0{,}007$\,°C), pero obliga a extraer 7{,}5\,W más en promedio (16\,\% más energía térmica) y, ante la falla, aumenta la probabilidad de superar $-23$\,°C de 29\,\% a 72\,\%, con un máximo de $T_p$ mayor en 0{,}25\,$\pm$\,0{,}001\,°C (diferencia pareada) y 6 de 800 trayectorias sin recuperar a las 12\,h frente a 1.
+
+\textbf{Convergencia de Monte Carlo.} Se duplicó el número de trayectorias de 100 a 800 con prefijos de las semillas de prueba. La probabilidad de superar $-23$\,°C bajó de 34\,$\pm$\,9 a 29\,$\pm$\,3{,}1\,\% y el error del percentil 95 de $T_{p,\max}$ se redujo de $\pm$0{,}19 a $\pm$0{,}034\,°C; las estimaciones sucesivas son compatibles entre sí dentro de sus errores, sin deriva sistemática, de modo que se consideró alcanzada la convergencia con 800 trayectorias (Fig.~\ref{fig:e}b). La probabilidad de excursión, al ser cero, no converge a un valor sino a una cota decreciente.
+
+\begin{figure}[htbp]\centering\includegraphics[width=\linewidth]{fig3_experimentos.pdf}
+\caption{(a) Mediana e intervalo del 95\,\% de $T_p$ con falla. (b) Convergencia Monte Carlo (barras: 1,96 errores estándar). (c) Efecto de duplicar la fuga.}\label{fig:e}\end{figure}
+
+\section{Decisión y conclusiones}
+La mejora que respaldan los resultados es \textbf{conservar el sellante nominal y mantenerlo en buen estado} antes que gastar en instrumentación. La medición ya cumple la meta metrológica con mucho margen (anchos de 0,55 a 1,4\,°C frente a 2\,°C); la fusión de las dos sondas de aire solo aporta una mejora del 8\,\%, que además es gratuita porque es puro cálculo, y promediar en el tiempo la señal rápida del aire degrada la medición justo cuando hay perturbaciones. En cambio, duplicar la fuga, que parece un cambio pequeño (unos 7\,W frente a 250\,W de capacidad), resta margen térmico: aumenta la demanda de extracción, más que duplica la probabilidad de que una falla de 2\,h lleve al producto por encima de $-23$\,°C y alarga y hace menos seguras las recuperaciones. Esta recomendación se apoya en un umbral de alerta ilustrativo; con el intervalo oficial $[-50,-15]$\,°C no se observó ninguna excursión, y el único incumplimiento puntual de incertidumbre es el 0,4\,\% de lecturas de la NTC fuera de $\pm1$\,°C.
+
+En conjunto, el trabajo muestra que la calibración es la etapa que más reduce la incertidumbre (de 1,08 a 0,60\,°C de ancho en la RTD) porque absorbe sesgos y errores de parámetros, y que lo que queda es el ruido por muestra, que ya no se corrige ampliando la calibración. También muestra que la propagación analítica local es una herramienta fiable y barata en la condición estable, siempre que se reevalúe cuando el punto de operación cambie de manera apreciable, y que la inercia del producto hace que los eventos breves (una apertura, una pérdida de datos) casi no se vean en $T_p$ aunque sí en $T_a$.
+
+Entre las limitaciones están que el sensor de aire se supone en el mismo nodo que $T_a$ (sin gradientes), que el autocalentamiento y la deriva en el tiempo del sensor no se modelaron, que los diseños comparten parámetros (lo que permite comparar de forma pareada, pero no estimar la incertidumbre estructural del modelo) y que los umbrales de alerta y recuperación son criterios del grupo. Este gemelo, con su calibración y sus conjuntos de semillas, es el que se reutilizaría en el examen 3 para estimar $T_p$ con filtros.
+
+\begin{thebibliography}{9}\small
+\bibitem{sep} G. A. Holguín, \emph{Separata y enunciado del Examen 2}, SAM 2026-2, UTP.
+\bibitem{van} C. F. Van Loan, ``Computing integrals involving the matrix exponential'', \emph{IEEE Trans.\ Autom.\ Control} 23(3), 1978.
+\bibitem{gum} JCGM 100:2008, \emph{Guide to the expression of uncertainty in measurement (GUM)}.
+\bibitem{cdc} CDC, \emph{Vaccine Storage and Handling Toolkit}, 2026.
+\end{thebibliography}
+\end{document}

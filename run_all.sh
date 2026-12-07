@@ -7,4 +7,6 @@ python scripts/step3_chain.py         # paso 3: cadena de medición, resolución
 python scripts/step4_propagation.py   # paso 4: J Σ J^T vs Monte Carlo, régimen de validez
 python scripts/step5_experiments.py   # pasos 5-6: sello nominal / fuga x2 / mejora de medición, falla, convergencia
 python scripts/make_figs.py
-python scripts/build_report.py        # genera report/informe_e2.tex desde results/*.json
+# El informe final ya está en report/informe_e2.tex. build_report.py lo regenera
+# solo si existe la plantilla con marcadores @@...@@ (report/plantilla_e2.tex).
+if [ -f report/plantilla_e2.tex ]; then python scripts/build_report.py; else echo "report/plantilla_e2.tex no existe: se conserva report/informe_e2.tex"; fi
