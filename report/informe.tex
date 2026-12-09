@@ -1,0 +1,141 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[spanish]{babel}
+\usepackage[margin=2.0cm,top=1.8cm,bottom=1.8cm]{geometry}
+\usepackage{graphicx,booktabs,multirow,amsmath,amssymb,caption,microtype,titlesec,xcolor,hyperref,array,tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+\hypersetup{colorlinks=true,urlcolor=blue!60!black,linkcolor=black}
+\captionsetup{font=small,labelfont=bf,skip=5pt}
+\setlength{\parskip}{5pt}\setlength{\parindent}{0pt}\linespread{1.04}
+\titleformat{\section}{\large\bfseries\color{blue!40!black}}{\thesection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{12pt}{4pt}
+\renewcommand{\arraystretch}{1.12}
+\newcommand{\hatx}{\hat{\mathbf{x}}}
+\graphicspath{{./}{../results/figs/}}
+\begin{document}\sloppy
+
+\begin{center}
+{\LARGE\bfseries Estimación de la temperatura del medicamento:\\ Kalman lineal frente a filtro de partículas}\\[5pt]
+{\large Examen 3 · Sistemas Avanzados de Medición 2026-2 · UTP}\\[5pt]
+\textbf{Marcela Sarasti \ · \ Julian García}\\[2pt]
+\small Repositorio (rama \texttt{examen-3}): [URL] \quad Commit: [HASH] \quad Video (YouTube, no listado): [URL]
+\end{center}
+\vspace{-4pt}\hrule
+\suppressfloats[t]
+
+\section{Alcance y organización del trabajo}
+El objetivo es estimar la temperatura del medicamento $T_p$, que no se mide, a partir de las lecturas de aire (RTD y NTC reconstruidas en temperatura) y de pared, y comparar dos estimadores que usan exactamente el mismo modelo y las mismas señales: un filtro de Kalman lineal y un filtro de partículas bootstrap con 200 y 1\,000 partículas. Se empleó el \emph{Simulador de referencia para el examen 3}, sin modificarlo (su copia está en el repositorio); el gemelo del examen 2 no se usó, de modo que los errores de modelado de la primera parte no entran en esta comparación.
+
+El código se separó en tres capas. El \emph{simulador} genera los archivos de mediciones y de verdad; los \emph{estimadores} solo leen el tiempo, la extracción $q_c$, la temperatura exterior $T_e$ y las lecturas $z_k$, y nunca la temperatura verdadera del producto ni el registro real de la puerta; la \emph{evaluación} es el único lugar donde se lee la verdad. Las semillas 101--105 se usaron para desarrollo, es decir, para fijar $Q$, y las 201--205 solo para reportar resultados, con todos los parámetros congelados antes de abrirlas. Se evaluaron los cuatro escenarios del enunciado: nominal con puerta conocida, puerta oculta, pérdida de todas las mediciones durante 10\,min desde la hora 6 y falla de refrigeración de 2\,h desde la hora 4, cada uno de 12\,h con paso de 10\,s (4\,321 muestras). Con la puerta oculta, la pérdida y la falla, ambos filtros trabajan en modo cerrado nominal y no reciben las aperturas.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\small,>=Stealth,node distance=7mm,
+ b/.style={draw=blue!50!black,fill=blue!6,rounded corners=3pt,align=center,minimum height=1.15cm,minimum width=3.0cm,inner sep=4pt},
+ g/.style={draw=gray!70,fill=gray!8,rounded corners=3pt,align=center,minimum height=1.15cm,minimum width=3.0cm,inner sep=4pt}]
+\node[g] (sim) {Simulador de referencia\\[-1pt]\scriptsize CSV: mediciones y verdad};
+\node[b,right=of sim] (adq) {Adquisición\\[-1pt]\scriptsize $t,\,q_c,\,T_e,\,z_k$ (sin verdad)};
+\node[b,right=of adq,yshift=0.62cm] (kf) {Kalman lineal\\[-1pt]\scriptsize Joseph, \texttt{solve}};
+\node[b,right=of adq,yshift=-0.62cm] (pf) {Partículas bootstrap\\[-1pt]\scriptsize $N=200$ y $1\,000$};
+\node[g,right=of kf,yshift=-0.62cm,xshift=3mm] (ev) {Evaluación\\[-1pt]\scriptsize única capa que lee $T_p$};
+\draw[->] (sim)--(adq);
+\draw[->] (adq.east)--++(3mm,0)|-(kf.west);
+\draw[->] (adq.east)--++(3mm,0)|-(pf.west);
+\draw[->] (kf.east)--++(3mm,0)|-(ev.west);
+\draw[->] (pf.east)--++(3mm,0)|-(ev.west);
+\draw[->,dashed,gray!70] (sim.south)--++(0,-1.3cm)-|(ev.south);
+\end{tikzpicture}
+\caption{Organización del código en tres capas. Los filtros comparten modelo, $Q$, $R$, $P_0$, $\hatx_0$ y mediciones; la verdad (línea discontinua) solo llega a la evaluación.}\label{fig:flujo}\end{figure}
+
+\textbf{Uso de IA.} Se empleó Claude (Anthropic) para escribir el código base y borradores del texto. Los resultados se verificaron con 16 pruebas automáticas, con una integración RK4 independiente y con la revisión del código por el grupo, que puede explicar cada módulo.
+
+\section{Preparación de la información}
+\textbf{Modelo y discretización.} El estado es $x_k=[T_a,T_p,T_w]^T$ y la entrada $u_k=[q_c,T_e]^T$. Las matrices $F_k=e^{A(d_k)\Delta t}$ y $B_{\Delta,k}$ salen de una sola exponencial de la matriz aumentada $\begin{bmatrix}A&B\\0&0\end{bmatrix}\Delta t$ (Van Loan), sin invertir $A$, para cada modo de puerta $d_k$. Esa discretización coincide con una integración RK4 con diez subpasos (diferencia menor que $10^{-8}$\,°C), y la $T_p$ del simulador cambia menos de 0,004\,°C entre pasos de 1 y 0,5\,s. La observación es $z_k=Hx_k+v_k$ con $H$ de la separata: dos filas que miden $T_a$ y una que mide $T_w$.
+
+\textbf{Observabilidad.} El rango de $[H;HF;HF^2]$ es 3, de modo que el sistema es observable, pero sus valores singulares son 2,41, 1,73 y 0,010: $T_p$ solo se ve de forma débil, a través del acople aire--producto. Las constantes de tiempo son de unos 8\,min, 2,3\,h y 33\,h, y esta última es la del producto. En consecuencia, la estimación de $T_p$ no sale de una lectura puntual, sino de integrar durante horas la información del aire con el modelo, y por eso un filtro bien calibrado puede ser mucho mejor que leer el aire.
+
+\textbf{Estado inicial y $P_0$.} Se tomó $\hatx_0=[-25,\,-25,\,-20{,}45]^T$\,°C, el valor nominal, con $P_0=\operatorname{diag}(0{,}04;\,0{,}04;\,0{,}25)$\,°C$^2$: el aire y el producto parten de la consigna, y la pared es la menos conocida por la incertidumbre de $\pm10\,\%$ en las conductancias. El PF sortea sus partículas iniciales de $\mathcal N(\hatx_0,P_0)$, la misma información que recibe el Kalman.
+
+\textbf{$R_k$ por propagación.} Se obtuvo por Monte Carlo (20\,000 muestras a $-25$\,°C) sobre la cadena RTD/NTC $\to$ divisor $\to$ ADC de 16 bits $\to$ inversión nominal, con las incertidumbres de la separata y el ruido por muestra: $R=\operatorname{diag}(0{,}076;\,0{,}166;\,0{,}070)$\,°C$^2$, es decir, desviaciones de 0,28, 0,41 y 0,26\,°C. Los sesgos de sensor son constantes en el tiempo y no ruido blanco, lo que hace a $R$ optimista respecto del error real; este supuesto es la principal fuente de la baja cobertura que se verá en los resultados.
+
+\textbf{$Q_k$.} Es diagonal e idéntica para el Kalman y el PF. Se eligió con una malla sobre las semillas 101--105, buscando el menor ancho con cobertura agrupada $\ge0{,}95$, y se congeló antes de evaluar las semillas de prueba: $\operatorname{diag}(0{,}10;\,3\cdot10^{-6};\,10^{-5})$\,°C$^2$/paso con puerta conocida y $\operatorname{diag}(0{,}05;\,5\cdot10^{-6};\,10^{-5})$ en modo cerrado. Un $Q_{aa}$ grande absorbe los errores paramétricos y las aperturas no modeladas, mientras que un $Q_{pp}$ muy pequeño expresa la inercia del producto.
+
+\section{Filtros y métricas}
+\textbf{Kalman lineal.} Se implementó la secuencia del enunciado: predicción de $\hatx^-_k$ y $P^-_k$, innovación $e_k=z_k-H\hatx^-_k$, $S_k=HP^-_kH^T+R_k$, ganancia obtenida resolviendo $S_kX=HP^-_k$ con \texttt{solve} en lugar de invertir, actualización y covarianza en forma de Joseph. Cuando faltan canales se eliminan las filas correspondientes de $H$ y $R$, y cuando faltan todos el filtro solo predice. El intervalo del 95\,\% es $\hat T_p\pm1{,}96\sqrt{P^+_{22}}$. Se registran las innovaciones y la covarianza en cada paso.
+
+\textbf{Partículas bootstrap.} Cada partícula se propaga con el mismo $F,B$ y un ruido de proceso $w\sim\mathcal N(0,Q)$. Los pesos se calculan en logaritmos restando el máximo antes de exponenciar y normalizar; si todas las verosimilitudes fueran nulas o no finitas se reinician pesos uniformes, y esa contingencia no ocurrió en ninguna corrida. La media y los percentiles 2,5 y 97,5 ponderados de $T_p$ se calculan \emph{antes} de remuestrear; el remuestreo es sistemático cuando $N_{ef}<N/2$, y sin datos el filtro solo propaga y conserva los pesos.
+
+\textbf{Verificación paso a paso.} Antes de integrar trayectorias completas, cada pieza se comprobó con pruebas automáticas (16 en total, junto con las 8 físicas del modelo). Para el Kalman: un paso de predicción y actualización coincide con las fórmulas escritas a mano; la covarianza en forma de Joseph es simétrica y semidefinida positiva en toda la trayectoria; sin mediciones el filtro reproduce la propagación pura y la covarianza no disminuye; y un canal ausente equivale a eliminar su fila. Para el PF: los pesos permanecen finitos aun con una medición lejana de $10^4$\,°C; el remuestreo sistemático asigna a cada partícula un número de copias que difiere del esperado en menos de una; sin datos no se remuestrea y se conserva $N_{ef}=N$; y con 20\,000 partículas su media de $T_p$ queda a menos de 0,05\,°C de la del Kalman en el caso lineal gaussiano, que es la comprobación de consistencia entre ambos.
+
+\textbf{Métricas.} Se reportan RMSE, sesgo, ancho medio y cobertura del intervalo del 95\,\% de $T_p$ en operación estable (puerta real cerrada durante al menos 10\,min; la puerta real solo se usa para esta máscara), la fracción de muestras con ancho $\le2$\,°C, el costo por muestra y las fallas numéricas. Como referencia ingenua se usa la lectura individual de aire RTD como si fuera $T_p$, aclarando que son magnitudes distintas. La alarma se clasifica respecto de $[-50,-15]$\,°C como dentro, fuera confirmado o indeterminado.
+
+\section{Resultados}
+\begin{table}[htbp]\centering\small\setlength{\tabcolsep}{4.5pt}
+\caption{Comparación de métodos y escenarios, media de las cinco semillas de \emph{prueba} (201--205) en ventanas estables. $T_p$ en °C; $\mu$s/m: microsegundos por muestra (Python/NumPy, un núcleo); Cob.$_{des}$: cobertura del mismo método en desarrollo (101--105). El ancho cumple $\le2$\,°C en el 100\,\% de las muestras de todos los métodos; no hubo fallas numéricas.}\label{tab:res}
+\begin{tabular}{llrrrrrr}\toprule
+Escenario & Método & RMSE & Sesgo & Ancho & Cob. & Cob.$_{des}$ & $\mu$s/m\\\midrule
+\multirow{4}{*}{Nominal} & Aire RTD & 0{,}663 & $+$0{,}181 & 1{,}08 & 0{,}51 & 0{,}53 & -- \\
+ & KF & 0{,}099 & $+$0{,}051 & 0{,}39 & 0{,}77 & 0{,}96 & 30 \\
+ & PF 200 & 0{,}165 & $+$0{,}061 & 0{,}09 & 0{,}15 & 0{,}22 & 56 \\
+ & PF 1000 & 0{,}101 & $+$0{,}047 & 0{,}14 & 0{,}40 & 0{,}25 & 135 \\\midrule
+\multirow{4}{*}{Puerta oculta} & Aire RTD & 0{,}663 & $+$0{,}181 & 1{,}08 & 0{,}51 & 0{,}53 & -- \\
+ & KF & 0{,}102 & $+$0{,}061 & 0{,}43 & 0{,}81 & 0{,}99 & 27 \\
+ & PF 200 & 0{,}145 & $-$0{,}053 & 0{,}12 & 0{,}22 & 0{,}21 & 50 \\
+ & PF 1000 & 0{,}117 & $-$0{,}018 & 0{,}18 & 0{,}33 & 0{,}36 & 131 \\\midrule
+\multirow{4}{*}{Pérdida 10 min} & Aire RTD & 0{,}663 & $+$0{,}181 & 1{,}08 & 0{,}51 & 0{,}53 & -- \\
+ & KF & 0{,}095 & $+$0{,}067 & 0{,}43 & 0{,}82 & 1{,}00 & 26 \\
+ & PF 200 & 0{,}134 & $-$0{,}083 & 0{,}12 & 0{,}33 & 0{,}21 & 53 \\
+ & PF 1000 & 0{,}117 & $-$0{,}028 & 0{,}19 & 0{,}34 & 0{,}30 & 128 \\\midrule
+\multirow{4}{*}{Falla 2 h} & Aire RTD & 2{,}378 & $+$0{,}455 & 1{,}08 & 0{,}31 & 0{,}31 & -- \\
+ & KF & 0{,}104 & $+$0{,}049 & 0{,}43 & 0{,}83 & 0{,}98 & 26 \\
+ & PF 200 & 0{,}150 & $-$0{,}053 & 0{,}11 & 0{,}14 & 0{,}18 & 50 \\
+ & PF 1000 & 0{,}125 & $-$0{,}034 & 0{,}19 & 0{,}35 & 0{,}36 & 126 \\\bottomrule
+\end{tabular}\end{table}
+
+\textbf{Frente a la lectura del aire.} Ambos filtros bajan el RMSE de $T_p$ de 0,66\,°C a entre 0,10 y 0,17\,°C. En la falla la diferencia es mayor: la lectura del aire llega a 2,38\,°C de error porque $T_a$ sube mucho más rápido que $T_p$, mientras que los filtros siguen al producto (Fig.~\ref{fig:tp}) porque $q_c$ es una entrada conocida y el modelo sabe cuánto se calienta.
+
+\begin{figure}[htbp]\centering\includegraphics[width=0.96\linewidth]{fig_tp.pdf}
+\caption{Semilla 201. Verdad $T_p$ (negro), intervalo del 95\,\% del KF (azul) y del PF con 1\,000 partículas (naranja) y lectura RTD del aire (gris). Zona roja: pérdida de datos o falla.}\label{fig:tp}\end{figure}
+
+\textbf{Precisión y costo.} El Kalman obtiene el menor RMSE en tres de los cuatro escenarios y el menor costo, de 26 a 30\,$\mu$s por muestra. El PF con 1\,000 partículas se acerca a él (0,10 a 0,13\,°C) con unas 4,5 veces su costo, y con 200 partículas queda claramente peor (0,13 a 0,17\,°C), como se espera en un caso lineal y gaussiano donde el Kalman es óptimo. El RMSE entre las medias del PF con 1\,000 partículas y del KF es 0,075\,°C en el escenario nominal y de 0,12\,°C en los demás (0,12 a 0,16 con 200 partículas): las medias se parecen, no así las incertidumbres.
+
+\textbf{Incertidumbre y cobertura.} Este es el resultado más importante y menos favorable. Todos los anchos cumplen la meta de 2\,°C, pero un ancho pequeño con mala cobertura no la cumple de verdad. La cobertura del Kalman en prueba es de 0,77 a 0,83, por debajo del 0,95 nominal y muy inferior a la de desarrollo (0,96 a 1,00): el ajuste de $Q$ con cinco semillas no generalizó, porque el error de $T_p$ está dominado por sesgos y parámetros sorteados por trayectoria que un ruido de proceso blanco no representa. El PF es más optimista aún: su ancho es solo 0,36 a 0,42 veces el del KF y su cobertura es de 0,33 a 0,40 con 1\,000 partículas y de 0,14 a 0,33 con 200.
+
+\begin{figure}[htbp]\centering\includegraphics[width=\linewidth]{fig_diag.pdf}
+\caption{Diagnósticos del escenario nominal, semilla 201. KF: innovación RTD normalizada ($\pm1{,}96$ en negro) y $\sqrt{P^+_{jj}}$. PF: $N_{ef}/N$ (discontinua: umbral $N/2$) y remuestreos acumulados con 200 y 1\,000 partículas.}\label{fig:diag}\end{figure}
+
+\textbf{Diagnósticos.} En el Kalman el NIS medio es de 2,2 a 2,4 frente a 3 esperado, lo que indica innovaciones algo menores que $S_k$ (un $R$ y un $Q_{aa}$ conservadores en los canales de aire), y la autocorrelación de las innovaciones a un paso va de $-0{,}16$ en el nominal a $+0{,}23$ en modo cerrado. La incertidumbre de $T_p$ baja de 0,20 a unos 0,06\,°C en 12\,h, mientras que la de $T_a$ se mantiene cerca de 0,18\,°C por $Q_{aa}$. En la pérdida de 10 min la incertidumbre de $T_a$ crece de 0,18 a 1,1\,°C, pero la de $T_p$ casi no cambia: en ese tiempo el producto no se mueve. En el PF, $N_{ef}/N$ promedia entre 0,52 y 0,56 y hay entre 1\,700 y 2\,230 remuestreos en 4\,321 pasos, casi iguales con 200 y con 1\,000 partículas. Como $Q_{pp}$ es tan pequeño, cada remuestreo colapsa linajes de $T_p$ (empobrecimiento de partículas): la nube se contrae, el ancho subestima la incertidumbre y la cobertura es baja. Más partículas ayudan al RMSE, pero no resuelven este problema.
+
+\textbf{Alarmas.} Con el intervalo oficial $[-50,-15]$\,°C no hay excursiones: el máximo de $T_p$ en la falla es de $-22{,}6$ a $-23{,}4$\,°C, así que en los cuatro escenarios y las cinco semillas hay 0 falsas alarmas, 0 omisiones y 0 indeterminados. Para ejercitar la lógica se añadió un umbral \emph{ficticio de estrés}, no normativo, $[-50,-23{,}5]$\,°C, que solo supera la falla (3\,702 de $5\cdot4\,321$ muestras en ese escenario).
+
+\begin{table}[htbp]\centering\small
+\caption{Clasificación de alarma en la falla con el umbral ficticio de estrés $-23{,}5$\,°C (cinco semillas de prueba; demora en segundos, mínimo a máximo entre semillas).}\label{tab:alm}
+\begin{tabular}{lrrrr}\toprule
+Método & Falsas alarmas & Indeterminados & Omisiones & Demora (s)\\\midrule
+KF & 55 & 2\,092 & 0 & 0\\
+PF 200 & 235 & 433 & 509 & 0 a 660\\
+PF 1000 & 118 & 526 & 319 & 0 a 460\\\bottomrule
+\end{tabular}\end{table}
+
+El Kalman es conservador: marca ``indeterminado'' cerca de la frontera y no omite ningún estado fuera del umbral; el PF, con intervalos estrechos, declara ``dentro'' estados que ya habían salido, lo que produce omisiones.
+
+\section{Conclusiones}
+Con un modelo lineal y ruido gaussiano, el filtro de Kalman es la opción adecuada: obtiene un RMSE igual o mejor, cuesta de cuatro a cinco veces menos, entrega una covarianza analítica y no sufre degeneración. El filtro de partículas solo se justificaría si el problema dejara de ser lineal y gaussiano, por ejemplo con la puerta como variable discreta explícita, medidas no gaussianas o saturación del ADC; su ventaja es la generalidad y no la precisión. El enunciado no exigía que el PF ganara y no ganó: con 1\,000 partículas se acerca al Kalman en RMSE, pero con intervalos demasiado estrechos.
+
+En cuanto a la incertidumbre, el resultado honesto es que el Kalman es mejor pero sigue siendo optimista: sus intervalos de 0,39 a 0,43\,°C de ancho cubren solo 77 a 83\,\% de las veces, porque el modelo ignora errores persistentes, como el sesgo de sensor y los parámetros sorteados por trayectoria, y porque $Q$ se ajustó con pocas semillas. Los siguientes pasos serían aumentar el estado con un sesgo común del aire, inflar $R$ por la correlación temporal y validar $Q$ con más semillas; en el PF, regularizar con un $Q_{pp}$ mayor o con \emph{roughening}.
+
+Ante datos ausentes los filtros casi no cambian su error: en 10 min sin ningún canal el RMSE del Kalman es 0,095\,°C, frente a 0,102 con la puerta oculta, y la incertidumbre de $T_a$ se multiplica por unas seis sin afectar a $T_p$, por su inercia. En la falla de 2\,h, $T_p$ sube entre 1,6 y 2,4\,°C y los filtros lo siguen porque $q_c$ es una entrada conocida. Operar en modo cerrado con $Q_{aa}$ elevado, sin conocer la puerta, costó poco (0,099 a 0,102\,°C) porque las aperturas, con 0,5 por hora y 20 a 90\,s, mueven poco al producto.
+
+Entre las limitaciones están el uso de solo cinco semillas por escenario, que los cuatro escenarios de una semilla comparten parámetros y aperturas y por tanto no son independientes, que el umbral de estrés es ilustrativo y que los tiempos se midieron en una sola máquina.
+
+\textbf{Reproducibilidad.} El repositorio contiene el código, la configuración, las semillas y las instrucciones (\texttt{README.md}, \texttt{run\_all.sh}); las pruebas se ejecutan con \texttt{pytest tests}.
+
+\begin{thebibliography}{9}\small
+\bibitem{sep} G. A. Holguín, \emph{Separata y Enunciado del Examen 3}, SAM 2026-2, UTP.
+\bibitem{sar} S. Särkkä, \emph{Bayesian Filtering and Smoothing}, Cambridge University Press, 2013.
+\bibitem{gor} N. J. Gordon, D. J. Salmond, A. F. M. Smith, ``Novel approach to nonlinear/non-Gaussian Bayesian state estimation'', \emph{IEE Proc.\ F} 140(2), 1993.
+\bibitem{van} C. F. Van Loan, ``Computing integrals involving the matrix exponential'', \emph{IEEE Trans.\ Autom.\ Control} 23(3), 1978.
+\bibitem{cdc} CDC, \emph{Vaccine Storage and Handling Toolkit}, 2026.
+\end{thebibliography}
+\end{document}

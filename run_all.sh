@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Reproduce todo el examen 2 (≈2 min). Semillas: desarrollo 101-105, prueba 201-205 (fijas en scripts/step5_experiments.py).
+# Reproduce todo el examen 3 (≈3 min). Requiere Python 3.10+ y requirements.txt.
 set -e
+for s in 101 102 103 104 105 201 202 203 204 205; do
+  for sc in nominal puerta_oculta perdida falla; do
+    python reference/simulador_referencia_examen_3.py --seed $s --scenario $sc --out data > /dev/null
+  done
+done
+python scripts/derive_R.py          # R por propagación -> configs/R_derivado.json
+python scripts/tune.py              # Q con semillas 101-105 (lento); ya congelado en configs/config.json
+python scripts/run_experiments.py dev
+python scripts/run_experiments.py test
+python scripts/summarize.py test
+python scripts/make_table.py && python scripts/make_figures.py
 pytest -q tests
-python scripts/step1_twin.py          # pasos 1-2: gemelo, pruebas físicas, paso 1 s vs 0,5 s, puerta manual y aleatoria
-python scripts/step3_chain.py         # paso 3: cadena de medición, resolución, saturación, calibración/validación
-python scripts/step4_propagation.py   # paso 4: J Σ J^T vs Monte Carlo, régimen de validez
-python scripts/step5_experiments.py   # pasos 5-6: sello nominal / fuga x2 / mejora de medición, falla, convergencia
-python scripts/make_figs.py
-# El informe final ya está en report/informe_e2.tex. build_report.py lo regenera
-# solo si existe la plantilla con marcadores @@...@@ (report/plantilla_e2.tex).
-if [ -f report/plantilla_e2.tex ]; then python scripts/build_report.py; else echo "report/plantilla_e2.tex no existe: se conserva report/informe_e2.tex"; fi
